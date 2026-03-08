@@ -176,7 +176,8 @@ def interpret_action_from_text(user_input: str) -> dict:
     system_prompt = (
         "You are a healthcare schedule command interpreter. "
         "Read the user's sentence and return JSON only. "
-        "Decide whether they want to create reminders or delete reminders."
+        "Decide whether they want to create reminders or delete reminders. "
+        "Interpret user intent carefully and conservatively for deletion."
     )
     schema_hint = {
         "action": "create",
@@ -203,6 +204,13 @@ def interpret_action_from_text(user_input: str) -> dict:
                 "- weekdays: array of weekday names (monday..sunday) when by_weekday\n"
                 "- dates: array of YYYY-MM-DD strings when by_date\n"
                 "- Keep horizon_days between 1 and 60 when present.\n\n"
+                "Deletion intent guidance:\n"
+                "- If the user names a medication/task, use delete_mode='by_name' with targets.\n"
+                "- If they mention a time period (next week/month/14 days), use delete_mode='time_window'.\n"
+                "- If they mention weekdays or exact dates, use by_weekday or by_date.\n"
+                "- Use delete_mode='all' ONLY when user clearly asks to clear entire schedule/reminders/everything.\n"
+                "- Do not use delete_mode='all' for medication-specific requests.\n"
+                "- Preserve likely medication names in targets even with minor misspellings.\n\n"
                 f"Current local date: {datetime.now().date().isoformat()}\n\n"
                 f"User input: {user_input}"
             ),

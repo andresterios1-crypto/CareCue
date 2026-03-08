@@ -130,6 +130,41 @@ function inferPlanDays({ aiText, reminders, summary }) {
   return 30
 }
 
+function hasExplicitDatetime(value) {
+  return /^\d{4}-\d{2}-\d{2}t\d{2}:\d{2}/i.test(String(value || '').trim())
+}
+
+function inferDaysFromText(text, fallback = 30) {
+  const input = String(text || '').toLowerCase()
+  const dayMatch = input.match(/for\s*(\d+)\s*day/)
+  if (dayMatch) return normalizeDays(Number(dayMatch[1]))
+  const weekMatch = input.match(/for\s*(\d+)\s*week/)
+  if (weekMatch) return normalizeDays(Number(weekMatch[1]) * 7)
+  if (input.includes('for a week') || input.includes('for one week')) return 7
+  if (input.includes('every 2 week') || input.includes('biweekly')) return 60
+  if (input.includes('weekly') || input.includes('every week')) return 60
+  if (input.includes('once today') || input.includes('one time')) return 1
+  return normalizeDays(fallback)
+}
+
+function inferReminderPlanDays(reminder, aiText) {
+  const name = String(reminder?.name || '').toLowerCase().replace(/^take\s+/, '').trim()
+  const firstWord = name.split(/\s+/).find((w) => w.length >= 3) || name
+  const notesAndFreq = `${reminder?.notes || ''} ${reminder?.frequency || ''}`
+
+  const direct = inferDaysFromText(notesAndFreq, 0)
+  if (direct > 0) return direct
+
+  const text = String(aiText || '').toLowerCase()
+  if (firstWord) {
+    const clauses = text.split(/,| and /g).map((c) => c.trim()).filter(Boolean)
+    const matchClause = clauses.find((clause) => clause.includes(firstWord))
+    if (matchClause) return inferDaysFromText(matchClause, 30)
+  }
+
+  return inferDaysFromText(text, 30)
+}
+
 function expandTemplatesForHorizon(templates, days) {
   const horizon = normalizeDays(days)
   const expanded = []
@@ -559,28 +594,44 @@ export default function App() {
         seen.add(key)
         uniqueReminders.push(item)
       }
-      const horizonDays = inferPlanDays({
-        aiText,
-        reminders: uniqueReminders,
-        summary: output.summary || '',
-      })
-      const expandedPreview = expandTemplatesForHorizon(
-        uniqueReminders.map((item) => ({
-          name: item.name,
-          type: normalizeGeneratedType(item.type),
-          time: item.time,
-          frequency: item.frequency || 'daily',
-          notes: item.notes || '',
-        })),
-        horizonDays
-      ).map((item) => ({
+      const normalizedTemplates = uniqueReminders.map((item) => ({
         name: item.name,
-        type: item.type,
+        type: normalizeGeneratedType(item.type),
         time: item.time,
-        frequency: item.frequency,
+        frequency: item.frequency || 'daily',
         notes: item.notes || '',
-        createdAt: item._localTime,
       }))
+
+      const explicitDateRows = normalizedTemplates.filter((item) => hasExplicitDatetime(item.time))
+      const distinctDates = new Set(
+        explicitDateRows.map((item) => getLocalDayKey(item.time)).filter(Boolean)
+      )
+
+      let expandedPreview = []
+      if (explicitDateRows.length > 0 && distinctDates.size > 1) {
+        // If AI already returned dated occurrences, use them directly.
+        expandedPreview = explicitDateRows.map((item) => ({
+          name: item.name,
+          type: item.type,
+          time: item.time,
+          frequency: item.frequency,
+          notes: item.notes || '',
+          createdAt: item.time,
+        }))
+      } else {
+        // Otherwise expand each routine independently so mixed durations stay accurate.
+        expandedPreview = normalizedTemplates.flatMap((item) => {
+          const itemDays = inferReminderPlanDays(item, aiText)
+          return expandTemplatesForHorizon([item], itemDays).map((expanded) => ({
+            name: expanded.name,
+            type: expanded.type,
+            time: expanded.time,
+            frequency: expanded.frequency,
+            notes: expanded.notes || '',
+            createdAt: expanded._localTime,
+          }))
+        })
+      }
 
       setPendingPlan({
         action: 'create',
@@ -631,10 +682,17 @@ export default function App() {
       }
 
       const remindersFromAI = Array.isArray(pendingPlan.items) ? pendingPlan.items : []
+      const previewExpanded = Array.isArray(pendingPlan.previewItems) ? pendingPlan.previewItems : []
+      const sourceItems = previewExpanded.length > 0 ? previewExpanded : remindersFromAI
       const createdReminders = []
       const seenCreate = new Set()
-      for (const item of remindersFromAI) {
-        const resolvedTime = parseTimeToLocalDatetime(item.time)
+      for (const item of sourceItems) {
+        const explicitDatetime = item.createdAt || item._localTime || ''
+        const parsedExplicit = explicitDatetime ? new Date(explicitDatetime) : null
+        const resolvedTime =
+          parsedExplicit && !Number.isNaN(parsedExplicit.getTime())
+            ? toLocalDatetimeValue(parsedExplicit)
+            : parseTimeToLocalDatetime(item.time)
         const key = `${item.name}|${item.type}|${resolvedTime}|${item.frequency}`
         if (seenCreate.has(key)) continue
         seenCreate.add(key)
@@ -745,12 +803,11 @@ export default function App() {
           </section>
 
           {currentPage === 'overview' && (
-            <section className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-5">
+            <section className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
               <Card title="Today" value={dashboard?.todays_reminders?.length ?? 0} subtitle="Tasks scheduled" />
               <Card title="Completed" value={dashboard?.completed_reminders?.length ?? 0} subtitle="Done today" />
               <Card title="Pending" value={pendingCount} subtitle="Still open" />
               <Card title="Progress" value={`${dashboard?.progress_percent ?? 0}%`} subtitle="Daily completion" />
-              <Card title="Streak" value={`${dashboard?.streak_days ?? 0} day`} subtitle="Consistency" />
             </section>
           )}
 

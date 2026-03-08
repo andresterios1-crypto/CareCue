@@ -1,4 +1,5 @@
 import re
+from difflib import SequenceMatcher
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -199,6 +200,22 @@ def find_matching_reminders(targets: list[str]) -> list:
             if target_tokens and target_tokens.issubset(haystack_tokens):
                 is_match = True
                 break
+            # Fuzzy token match for minor spelling mistakes (e.g., amoxicilin vs amoxicillin).
+            fuzzy_hit = False
+            for token in target_tokens:
+                if len(token) < 5:
+                    continue
+                for candidate in haystack_tokens:
+                    if len(candidate) < 5:
+                        continue
+                    if SequenceMatcher(None, token, candidate).ratio() >= 0.84:
+                        fuzzy_hit = True
+                        break
+                if fuzzy_hit:
+                    break
+            if fuzzy_hit:
+                is_match = True
+                break
 
         if is_match:
             if reminder.id not in seen_ids:
@@ -348,15 +365,24 @@ def generate_reminders(payload: AIInput) -> dict:
     try:
         action_plan = interpret_openai_action(payload.text)
         if action_plan["action"] == "delete":
-            if action_plan["delete_mode"] == "all":
-                matched = store.list_all()
-                range_label = "entire schedule"
+            explicit_targets = parse_delete_targets(payload.text)
+            # Safety guard: specific delete requests must stay scoped, even if the AI parser says "all".
+            if explicit_targets:
+                matched = find_matching_reminders(explicit_targets)
+                range_label = ", ".join(explicit_targets)
+            elif action_plan["delete_mode"] == "all":
+                if is_clear_all_schedule_request(payload.text):
+                    matched = store.list_all()
+                    range_label = "entire schedule"
+                else:
+                    matched = []
+                    range_label = "selected reminders"
             elif action_plan["delete_mode"] == "time_window" and action_plan["horizon_days"]:
                 horizon_days = int(action_plan["horizon_days"])
                 matched = find_reminders_by_horizon(horizon_days)
                 range_label = f"next {horizon_days} day{'s' if horizon_days != 1 else ''}"
             elif action_plan["delete_mode"] == "by_name":
-                delete_targets = action_plan["targets"]
+                delete_targets = action_plan["targets"] or parse_delete_targets(payload.text)
                 matched = find_matching_reminders(delete_targets)
                 range_label = ", ".join(delete_targets) if delete_targets else "selected reminders"
             elif action_plan["delete_mode"] == "by_weekday":
