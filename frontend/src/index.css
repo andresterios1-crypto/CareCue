@@ -1,0 +1,21 @@
+@import url('https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;600;700&family=Nunito:wght@500;600;700;800&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  @apply text-gray-900;
+  font-family: 'Nunito', sans-serif;
+  font-size: 18px;
+  background:
+    radial-gradient(1380px 850px at 86% 8%, rgba(194, 132, 0, 0.74) 0%, rgba(186, 117, 14, 0.44) 30%, rgba(253, 181, 21, 0.18) 58%, rgba(253, 181, 21, 0) 82%),
+    radial-gradient(1020px 1000px at 12% 92%, rgba(177, 132, 8, 0.536) 0%, rgba(255, 210, 88, 0.2) 48%, rgba(255, 210, 88, 0) 80%),
+    linear-gradient(148deg, #1a3f92 0%, #2658bd 38%, #3b74dc 70%, #5a93f5 100%);
+  min-height: 100vh;
+  background-attachment: fixed;
+}
+
+h1, h2, h3 {
+  font-family: 'Baloo 2', cursive;
+}
